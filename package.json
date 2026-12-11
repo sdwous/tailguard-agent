@@ -1,0 +1,3 @@
+{"name":"tailguard-agent","version":"1.0.0","type":"module","license":"MIT",
+ "description":"Solana long-tail due-diligence agent powered by CoinGecko API + Solana RPC",
+ "scripts":{"test":"node --test test/engine.test.mjs","cli":"node src/cli.mjs","mcp":"node src/mcp.mjs"}}

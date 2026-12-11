@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TailGuard Agent — Solana long-tail due diligence</title>
+<meta name="description" content="An AI agent that vets any Solana long-tail token in seconds: CoinGecko onchain data + Solana RPC authority checks, every number cited.">
+<style>
+:root{--bg:#070b12;--card:#0d1420;--line:#1c2a3f;--tx:#e8f1f8;--mut:#8fa6bb;--acc:#2dd4bf;--bad:#f87171;--warn:#fbbf24;--ok:#34d399}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1000px 500px at 80% -10%,#12352455,transparent),var(--bg);color:var(--tx);font:16px/1.55 system-ui,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:42px;margin:6px 0 4px;letter-spacing:-.5px}h1 span{color:var(--acc)}
+.sub{color:var(--mut);max-width:680px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0}
+input{flex:1;min-width:260px;background:var(--card);border:1px solid var(--line);color:var(--tx);border-radius:12px;padding:14px 16px;font-size:15px}
+button{background:var(--acc);color:#04241e;border:0;border-radius:12px;padding:14px 22px;font-weight:700;cursor:pointer}
+button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+.chip{background:var(--card);border:1px solid var(--line);color:var(--mut);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:16px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat b{display:block;font-size:20px}.stat span{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+.meter{height:14px;background:#16233a;border-radius:999px;overflow:hidden}.meter i{display:block;height:100%}
+.factor{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid #16233a}
+.factor small{color:var(--mut);display:block}
+.pts{font-weight:800;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px 6px;border-bottom:1px solid #16233a;text-align:left}
+.pos{color:var(--ok)}.neg{color:var(--bad)}a{color:var(--acc)}
+footer{color:var(--mut);font-size:13px;margin-top:34px}
+pre{white-space:pre-wrap;background:#0a101b;border:1px solid var(--line);border-radius:12px;padding:14px;font-size:13px}
+</style></head><body><div class="wrap">
+<div class="chip">Long Tail hackathon · AI Agents track</div>
+<h1>Tail<span>Guard</span> Agent</h1>
+<p class="sub">Paste any Solana token mint. The agent pulls <b>CoinGecko onchain data</b> (pools, liquidity, volume, FDV)
+and checks the mint account directly on <b>Solana RPC</b> (mint/freeze authority, holder concentration),
+then writes a cited risk memo. No invented numbers — every figure names its source.</p>
+
+<div class="row">
+  <input id="mint" placeholder="Solana mint address, e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263 (BONK)">
+  <button id="go">Run due diligence</button>
+</div>
+<div class="row" id="samples"></div>
+<div id="out"></div>
+
+<div class="card"><h2>🔥 Solana trending pools — the long tail, live</h2>
+<p class="sub">CoinGecko onchain trending pools. Click one to vet it before anyone apes.</p>
+<div id="trend">Loading…</div></div>
+
+<div class="card"><h2>👀 Watchlist agent</h2>
+<p class="sub">Tokens you vet are saved locally. Re-run all checks with one click and see verdict changes.</p>
+<div class="row"><button class="ghost" id="recheck">Re-check watchlist</button></div>
+<div id="watch"></div></div>
+
+<footer>Data by <a href="https://www.coingecko.com/en/api" rel="noopener">CoinGecko API</a> · Solana mainnet RPC ·
+Built for the Long Tail hackathon (Superteam × CoinGecko). Not financial advice.</footer>
+</div>
+<script type="module">
+import { diligence, memoMarkdown, solanaTrendingPools, fmt, MINT_RE } from './engine.js';
+const $=s=>document.querySelector(s);
+const samples=[['BONK','DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'],
+ ['WIF','EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm'],
+ ['POPCAT','7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr']];
+$('#samples').innerHTML=samples.map(([n,m])=>`<button class="chip" data-m="${m}">Try ${n}</button>`).join('');
+const color=s=>s>=65?'var(--bad)':s>=45?'#fb923c':s>=25?'var(--warn)':'var(--ok)';
+function watch(){try{return JSON.parse(localStorage.getItem('tg-watch')||'[]')}catch{return[]}}
+function saveWatch(w){localStorage.setItem('tg-watch',JSON.stringify(w));renderWatch()}
+function renderWatch(){const w=watch();$('#watch').innerHTML=w.length?
+ '<table><tr><th>Token</th><th>Verdict</th><th>Risk</th><th>Checked</th></tr>'+
+ w.map(x=>`<tr><td>${x.symbol||x.mint.slice(0,8)+'…'}</td><td>${x.verdict}</td><td>${x.score}/100</td><td>${x.at.slice(0,16).replace('T',' ')}</td></tr>`).join('')+'</table>'
+ :'<p class="sub">Nothing yet — vet a token above.</p>'}
+async function run(mint){
+  mint=(mint||'').trim();
+  if(!MINT_RE.test(mint)){$('#out').innerHTML='<div class="card">⚠️ That does not look like a Solana mint address (32–44 base58 chars).</div>';return}
+  $('#out').innerHTML='<div class="card">🤖 Agent working: CoinGecko onchain + Solana RPC…</div>';
+  try{
+    const d=await diligence(mint);
+    const w=watch().filter(x=>x.mint!==mint);
+    w.unshift({mint,symbol:d.symbol,verdict:d.risk.verdict,score:d.risk.score,at:d.started});saveWatch(w.slice(0,12));
+    $('#out').innerHTML=`<div class="card">
+      <h2>${d.symbol||'?'} — ${d.name||'unknown token'} · <span style="color:${color(d.risk.score)}">${d.risk.verdict}</span></h2>
+      <div class="meter"><i style="width:${d.risk.score}%;background:${color(d.risk.score)}"></i></div>
+      <p class="sub">Risk score <b>${d.risk.score}/100</b> · mint <code>${d.mint}</code></p>
+      <div class="grid">
+        <div class="stat"><span>Price</span><b>$${d.priceUsd??'—'}</b></div>
+        <div class="stat"><span>Liquidity (all pools)</span><b>$${fmt(d.liquidityUsd)}</b></div>
+        <div class="stat"><span>24h volume</span><b>$${fmt(d.volume24hUsd)}</b></div>
+        <div class="stat"><span>FDV</span><b>$${fmt(d.fdvUsd)}</b></div>
+        <div class="stat"><span>Pools</span><b>${d.poolCount}</b></div>
+        <div class="stat"><span>Top-10 share</span><b>${d.onchain.top10Share!=null?(d.onchain.top10Share*100).toFixed(1)+'%':'—'}</b></div>
+        <div class="stat"><span>Mint authority</span><b>${d.onchain.mintAuthorityLive==null?'?':d.onchain.mintAuthorityLive?'🔴 LIVE':'🟢 revoked'}</b></div>
+        <div class="stat"><span>Freeze authority</span><b>${d.onchain.freezeAuthorityLive==null?'?':d.onchain.freezeAuthorityLive?'🔴 LIVE':'🟢 revoked'}</b></div>
+      </div>
+      <h3>Why — factor by factor</h3>
+      ${d.risk.factors.map(f=>`<div class="factor"><div><b>${f.label}</b><small>${f.detail}</small></div><div class="pts" style="color:${f.points?'var(--bad)':'var(--ok)'}">+${f.points}</div></div>`).join('')}
+      <h3>Agent memo (copy-ready)</h3><pre>${memoMarkdown(d).replace(/</g,'&lt;')}</pre>
+      <p class="sub">Sources: ${d.sources.join(' · ')}</p></div>`;
+  }catch(e){$('#out').innerHTML=`<div class="card">❌ ${e.message}. CoinGecko public API is rate-limited — wait a few seconds and retry, or add an Analyst key (see README).</div>`}
+}
+$('#go').onclick=()=>run($('#mint').value);
+$('#mint').addEventListener('keydown',e=>{if(e.key==='Enter')run(e.target.value)});
+document.addEventListener('click',e=>{const m=e.target.dataset?.m;if(m){$('#mint').value=m;run(m);scrollTo({top:0,behavior:'smooth'})}});
+$('#recheck').onclick=async()=>{for(const x of watch().slice(0,5)){await run(x.mint)}};
+renderWatch();
+solanaTrendingPools().then(pools=>{
+  $('#trend').innerHTML='<table><tr><th>Pool</th><th>Price</th><th>24h</th><th>Liquidity</th><th>Volume 24h</th><th></th></tr>'+
+  pools.slice(0,10).map(p=>{const a=p.attributes;const mint=p.relationships?.base_token?.data?.id?.replace('solana_','')||'';
+    const ch=Number(a.price_change_percentage?.h24||0);
+    return `<tr><td>${a.name||'?'}</td><td>$${Number(a.base_token_price_usd||0).toPrecision(3)}</td>
+    <td class="${ch>=0?'pos':'neg'}">${ch.toFixed(1)}%</td><td>$${fmt(Number(a.reserve_in_usd||0))}</td>
+    <td>$${fmt(Number(a.volume_usd?.h24||0))}</td>
+    <td>${mint?`<button class="chip" data-m="${mint}">Vet</button>`:''}</td></tr>`}).join('')+'</table>';
+}).catch(e=>{$('#trend').textContent='Trending unavailable right now ('+e.message+')'});
+</script></body></html>
